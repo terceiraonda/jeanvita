@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dalea": {
+      "type": "http",
+      "url": "https://app.usedalea.ai/api/mcp/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DALEA_MCP_TOKEN}"
+      }
+    }
+  }
+}
