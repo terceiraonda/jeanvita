@@ -339,8 +339,9 @@ function createApp({ db, push, uploadsDir }) {
 
   // Pedidos
   admin.get('/pedidos', (req, res) => {
-    const filtro = req.query.status === 'ativos' ? "WHERE status NOT IN ('entregue','cancelado')" : req.query.status && STATUS.includes(req.query.status) ? 'WHERE status = @s' : '';
-    const ids = db.prepare(`SELECT id FROM pedidos ${filtro} ORDER BY id DESC LIMIT 200`).all({ ...(filtro.includes('@s') ? { s: req.query.status } : {}) });
+    const st = String(req.query.status || '');
+    const filtro = st === 'ativos' ? "WHERE status NOT IN ('entregue','cancelado')" : STATUS.includes(st) ? 'WHERE status = ?' : '';
+    const ids = db.prepare(`SELECT id FROM pedidos ${filtro} ORDER BY id DESC LIMIT 200`).all(...(STATUS.includes(st) ? [st] : []));
     res.json(ids.map((r) => pedidoCompleto(r.id)));
   });
   admin.patch('/pedidos/:id/status', h(async (req, res) => {
@@ -399,8 +400,8 @@ function createApp({ db, push, uploadsDir }) {
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
     if (err instanceof ErroPedido) return res.status(err.status).json({ erro: err.message });
     if (err instanceof multer.MulterError) return res.status(400).json({ erro: err.code === 'LIMIT_FILE_SIZE' ? 'Imagem maior que 3 MB.' : 'Falha no envio da imagem.' });
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ erro: 'Já existe um registro com esse valor.' });
-    if (err.code?.startsWith('SQLITE_CONSTRAINT')) return res.status(400).json({ erro: 'Dados inválidos.' });
+    if (err.errcode === 2067 || err.errcode === 1555 || /UNIQUE constraint/.test(err.message || '')) return res.status(409).json({ erro: 'Já existe um registro com esse valor.' });
+    if (/constraint/i.test(err.message || '')) return res.status(400).json({ erro: 'Dados inválidos.' });
     console.error(err);
     res.status(500).json({ erro: 'Erro interno do servidor.' });
   });

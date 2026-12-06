@@ -1,4 +1,5 @@
-const Database = require('better-sqlite3');
+// Usa o SQLite embutido no Node (node:sqlite, Node 22.5+): não precisa compilar nada.
+const { DatabaseSync } = require('node:sqlite');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -84,9 +85,31 @@ CREATE INDEX IF NOT EXISTS idx_pedidos_status ON pedidos(status);
 CREATE INDEX IF NOT EXISTS idx_pedidos_cliente ON pedidos(cliente_id);
 `;
 
+// Valores aceitos pelo SQLite; o resto vira texto (evita erro 500 com dados estranhos do cliente)
+const valor = (v) => (v === undefined ? null : typeof v === 'boolean' ? Number(v) : v === null || ['number', 'string', 'bigint'].includes(typeof v) ? v : String(v));
+
+// Camada fina que dá ao node:sqlite a mesma interface simples usada no resto do código
+class Banco {
+  constructor(file) { this.raw = new DatabaseSync(file); }
+  exec(sql) { return this.raw.exec(sql); }
+  pragma(txt) { this.raw.exec(`PRAGMA ${txt}`); }
+  prepare(sql) {
+    const st = this.raw.prepare(sql);
+    const args = (a) => a.map(valor); // só parâmetros posicionais (?)
+    return { run: (...a) => st.run(...args(a)), get: (...a) => st.get(...args(a)), all: (...a) => st.all(...args(a)) };
+  }
+  transaction(fn) {
+    return (...a) => {
+      this.raw.exec('BEGIN');
+      try { const r = fn(...a); this.raw.exec('COMMIT'); return r; }
+      catch (e) { this.raw.exec('ROLLBACK'); throw e; }
+    };
+  }
+}
+
 function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
+  const db = new Banco(file);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);

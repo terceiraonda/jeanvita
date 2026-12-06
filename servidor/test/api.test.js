@@ -116,3 +116,11 @@ test('horário de funcionamento (inclui virada da meia-noite)', () => {
   assert.equal(lojaAberta(cfg, new Date('2026-12-07T03:00:00Z')), true);  // 00:00 SP (turno anterior)
   assert.equal(lojaAberta(cfg, new Date('2026-12-07T15:00:00Z')), false); // 12h SP
 });
+
+test('entradas estranhas não derrubam o servidor; cupom duplicado dá 409', async () => {
+  const it = (extra) => [{ produto_id: p1.id, tamanho: 'Grande', quantidade: 1, ...extra }];
+  await api('PUT', '/api/admin/config', { loja_aberta_manual: 'aberta' }, adm);
+  assert.equal((await api('POST', '/api/pedidos', { tipo: 'retirada', forma_pagamento: 'pix', itens: [{ produto_id: { x: 1 }, tamanho: 'Grande', quantidade: 1 }] }, cli)).status, 400);
+  assert.equal((await api('POST', '/api/pedidos', { tipo: 'retirada', forma_pagamento: 'pix', itens: it({ tamanho: ['a'] }) }, cli)).status, 400);
+  assert.equal((await api('POST', '/api/admin/cupons', { codigo: 'VITA10', tipo: 'valor', valor: 5, minimo_centavos: 0, ativo: true }, adm)).status, 409);
+});

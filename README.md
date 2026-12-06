@@ -4,7 +4,7 @@ Sistema de pedidos da pizzaria: **servidor + painel administrativo** (Fase 1) e 
 
 ## Servidor (`servidor/`)
 
-Node.js 20+ · Express · SQLite (better-sqlite3) · Web Push (VAPID).
+Node.js 22.5+ · Express · SQLite embutido no Node (nada para compilar) · Web Push (VAPID).
 
 ```bash
 cd servidor
