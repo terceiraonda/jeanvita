@@ -17,7 +17,7 @@ function validarCupom(db, codigo, subtotal) {
   return { cupom: c, desconto: Math.min(desconto, subtotal) };
 }
 
-function calcularPedido(db, body, cliente) {
+function calcularPedido(db, body, cliente, entrega) { // entrega = { distancia_m, taxa_centavos, endereco } (já calculada)
   const cfg = getConfig(db);
   const tipo = body.tipo;
   if (!['retirada', 'entrega'].includes(tipo)) falha('Tipo de pedido inválido.');
@@ -70,13 +70,10 @@ function calcularPedido(db, body, cliente) {
     falha(`Pedido mínimo: R$ ${(Number(cfg.pedido_minimo_centavos) / 100).toFixed(2).replace('.', ',')}.`);
   }
 
-  let taxa = 0, bairro = null, endereco = null;
+  let taxa = 0, distancia = null, endereco = null;
   if (tipo === 'entrega') {
-    bairro = db.prepare('SELECT * FROM bairros WHERE id = ? AND ativo = 1').get(body.bairro_id);
-    if (!bairro) falha('Bairro não atendido.');
-    endereco = String(body.endereco || '').trim().slice(0, 300);
-    if (endereco.length < 5) falha('Informe o endereço de entrega.');
-    taxa = bairro.taxa_centavos;
+    if (!entrega) falha('Informe o endereço de entrega.');
+    ({ taxa_centavos: taxa, distancia_m: distancia, endereco } = entrega);
   }
 
   let cupom = null, descCupom = 0;
@@ -101,7 +98,7 @@ function calcularPedido(db, body, cliente) {
     if (!inteiro(troco) || troco < total) falha('O valor para troco deve ser maior ou igual ao total.');
   }
 
-  return { itens, subtotal, taxa, bairro, endereco, cupom, descCupom, pontosUsados, descPontos, total, troco, cfg };
+  return { itens, subtotal, taxa, distancia, endereco, cupom, descCupom, pontosUsados, descPontos, total, troco, cfg };
 }
 
 module.exports = { calcularPedido, validarCupom, ErroPedido };

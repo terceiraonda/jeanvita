@@ -42,8 +42,6 @@ if (!db.prepare('SELECT 1 FROM categorias LIMIT 1').get()) {
   });
   const ad = db.prepare('INSERT INTO adicionais (nome, preco_centavos) VALUES (?,?)');
   ad.run('Borda recheada de catupiry', 800); ad.run('Borda recheada de cheddar', 800); ad.run('Bacon extra', 600);
-  const bairro = db.prepare('INSERT INTO bairros (nome, taxa_centavos) VALUES (?,?)');
-  bairro.run('Centro', 500); bairro.run('Jardim América', 800); bairro.run('Vila Nova', 1000);
   db.prepare("INSERT INTO cupons (codigo, tipo, valor, minimo_centavos) VALUES ('BENVENUTO10','percentual',10,3000)").run();
   console.log('Cardápio de exemplo criado (edite ou apague no painel).');
 }

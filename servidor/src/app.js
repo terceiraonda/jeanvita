@@ -9,6 +9,7 @@ const fs = require('fs');
 const { getConfig } = require('./db');
 const { lojaAberta } = require('./horario');
 const { calcularPedido, validarCupom, ErroPedido } = require('./pricing');
+const { ErroEntrega, kmTexto } = require('./entrega');
 
 const STATUS = ['recebido', 'em_preparo', 'saiu_para_entrega', 'pronto_retirada', 'entregue', 'cancelado'];
 const MENSAGENS = {
@@ -21,7 +22,7 @@ const MENSAGENS = {
 };
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 
-function createApp({ db, push, uploadsDir }) {
+function createApp({ db, push, uploadsDir, entrega }) {
   const app = express();
   const secret = db.prepare("SELECT valor FROM config WHERE chave = 'jwt_secret'").get().valor;
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -94,7 +95,10 @@ function createApp({ db, push, uploadsDir }) {
       pontos_por_real: Number(cfg.pontos_por_real), centavos_por_ponto: Number(cfg.centavos_por_ponto),
       formas_pagamento: ['dinheiro', 'cartao', 'pix'], pagamento_no_app: false,
       pix_chave: cfg.pix_chave,
-      bairros: db.prepare('SELECT id, nome, taxa_centavos FROM bairros WHERE ativo = 1 ORDER BY nome').all(),
+      entrega_faixas: {
+        faixa1_ate_m: Number(cfg.entrega_faixa1_ate_m), faixa2_ate_m: Number(cfg.entrega_faixa2_ate_m), faixa2_taxa_centavos: Number(cfg.entrega_faixa2_taxa_centavos),
+        faixa3_taxa_centavos: Number(cfg.entrega_faixa3_taxa_centavos), limite_m: Number(cfg.entrega_limite_m),
+      },
       vapid_public_key: push.publicKey,
     });
   });
@@ -136,23 +140,31 @@ function createApp({ db, push, uploadsDir }) {
     res.json({ codigo: cupom.codigo, desconto_centavos: desconto });
   }));
 
-  app.post('/api/pedidos/calcular', clienteAuth, h((req, res) => {
-    const r = calcularPedido(db, req.body, req.cliente);
-    res.json({ subtotal_centavos: r.subtotal, taxa_entrega_centavos: r.taxa, desconto_cupom_centavos: r.descCupom, desconto_pontos_centavos: r.descPontos, total_centavos: r.total });
+  const entregaDoPedido = async (req) => (req.body.tipo === 'entrega' ? { ...(await entrega.calcular(req.body.endereco, req.cliente.id)), endereco: String(req.body.endereco).trim().slice(0, 200) } : null);
+
+  app.post('/api/entrega/calcular', clienteAuth, h(async (req, res) => {
+    const r = await entrega.calcular(req.body.endereco, req.cliente.id);
+    res.json({ distancia_m: r.distancia_m, distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
   }));
 
-  app.post('/api/pedidos', clienteAuth, h((req, res) => {
+  app.post('/api/pedidos/calcular', clienteAuth, h(async (req, res) => {
+    const r = calcularPedido(db, req.body, req.cliente, await entregaDoPedido(req));
+    res.json({ distancia_m: r.distancia, subtotal_centavos: r.subtotal, taxa_entrega_centavos: r.taxa, desconto_cupom_centavos: r.descCupom, desconto_pontos_centavos: r.descPontos, total_centavos: r.total });
+  }));
+
+  app.post('/api/pedidos', clienteAuth, h(async (req, res) => {
     const cfg = getConfig(db);
     if (!lojaAberta(cfg)) return res.status(409).json({ erro: 'A pizzaria está fechada no momento.' });
+    const ent = await entregaDoPedido(req);
     const id = db.transaction(() => {
       const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
-      const r = calcularPedido(db, req.body, cliente);
+      const r = calcularPedido(db, req.body, cliente, ent);
       const ganhos = Math.floor((r.subtotal - r.descCupom - r.descPontos) / 100) * Number(cfg.pontos_por_real);
-      const ins = db.prepare(`INSERT INTO pedidos (cliente_id, tipo, status, bairro_id, bairro_nome, endereco, nome_cliente, telefone,
+      const ins = db.prepare(`INSERT INTO pedidos (cliente_id, tipo, status, distancia_m, endereco, nome_cliente, telefone,
         forma_pagamento, troco_para_centavos, subtotal_centavos, taxa_entrega_centavos, desconto_cupom_centavos, desconto_pontos_centavos,
         total_centavos, cupom_codigo, pontos_usados, pontos_ganhos, observacao)
-        VALUES (?,?, 'recebido', ?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?)`).run(
-        cliente.id, req.body.tipo, r.bairro?.id ?? null, r.bairro?.nome ?? null, r.endereco, cliente.nome, cliente.telefone,
+        VALUES (?,?, 'recebido', ?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?)`).run(
+        cliente.id, req.body.tipo, r.distancia, r.endereco, cliente.nome, cliente.telefone,
         req.body.forma_pagamento, r.troco, r.subtotal, r.taxa, r.descCupom, r.descPontos,
         r.total, r.cupom?.codigo ?? null, r.pontosUsados, ganhos, String(req.body.observacao || '').slice(0, 300));
       const pid = ins.lastInsertRowid;
@@ -248,7 +260,6 @@ function createApp({ db, push, uploadsDir }) {
   }
   crud('categorias', 'categorias', [['nome', 'texto'], ['ordem', 'int'], ['meio_a_meio', 'bool'], ['ativa', 'bool']], 'ordem, id');
   crud('adicionais', 'adicionais', [['nome', 'texto'], ['preco_centavos', 'int'], ['disponivel', 'bool']], 'nome');
-  crud('bairros', 'bairros', [['nome', 'texto'], ['taxa_centavos', 'int'], ['ativo', 'bool']], 'nome');
   crud('cupons', 'cupons', [['codigo', 'texto'], ['tipo', 'texto'], ['valor', 'int'], ['minimo_centavos', 'int'], ['usos_max', 'intOpc'], ['validade', 'textoOpc'], ['ativo', 'bool']], 'id DESC');
 
   // Produtos (com tamanhos e upload de imagem)
@@ -313,8 +324,8 @@ function createApp({ db, push, uploadsDir }) {
   admin.put('/config', h((req, res) => {
     const b = req.body;
     const set = db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)');
-    const textos = ['nome_loja', 'telefone_loja', 'endereco_loja', 'pix_chave'];
-    const inteiros = ['pedido_minimo_centavos', 'pontos_por_real', 'centavos_por_ponto'];
+    const textos = ['nome_loja', 'telefone_loja', 'endereco_loja', 'cidade_uf', 'pix_chave'];
+    const inteiros = ['pedido_minimo_centavos', 'pontos_por_real', 'centavos_por_ponto', 'entrega_faixa1_ate_m', 'entrega_faixa2_ate_m', 'entrega_faixa2_taxa_centavos', 'entrega_faixa3_taxa_centavos', 'entrega_limite_m'];
     db.transaction(() => {
       for (const k of textos) if (b[k] !== undefined) set.run(k, String(b[k]).trim().slice(0, 200));
       for (const k of inteiros) if (b[k] !== undefined) {
@@ -322,6 +333,8 @@ function createApp({ db, push, uploadsDir }) {
         if (!Number.isInteger(n) || n < 0 || (k === 'centavos_por_ponto' && n < 1)) throw new ErroPedido(`Valor inválido: ${k}`);
         set.run(k, String(n));
       }
+      const novo = { ...getConfig(db), ...Object.fromEntries(inteiros.filter((k) => b[k] !== undefined).map((k) => [k, String(b[k])])) };
+      if (!(Number(novo.entrega_faixa1_ate_m) < Number(novo.entrega_faixa2_ate_m) && Number(novo.entrega_faixa2_ate_m) < Number(novo.entrega_limite_m))) throw new ErroPedido('As distâncias devem crescer: grátis até < faixa 2 até < limite.');
       if (b.loja_aberta_manual !== undefined) {
         if (!['auto', 'aberta', 'fechada'].includes(b.loja_aberta_manual)) throw new ErroPedido('Modo inválido.');
         set.run('loja_aberta_manual', b.loja_aberta_manual);
@@ -335,6 +348,11 @@ function createApp({ db, push, uploadsDir }) {
     })();
     const { jwt_secret, vapid_private, ...cfg } = getConfig(db);
     res.json({ ...cfg, horarios: JSON.parse(cfg.horarios) });
+  }));
+
+  admin.post('/entrega/testar', h(async (req, res) => {
+    const r = await entrega.calcular(req.body.endereco, 0);
+    res.json({ distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
   }));
 
   // Pedidos
@@ -398,7 +416,7 @@ function createApp({ db, push, uploadsDir }) {
   // ---------- erros ----------
   app.use('/api', (req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
-    if (err instanceof ErroPedido) return res.status(err.status).json({ erro: err.message });
+    if (err instanceof ErroPedido || err instanceof ErroEntrega) return res.status(err.status).json({ erro: err.message });
     if (err instanceof multer.MulterError) return res.status(400).json({ erro: err.code === 'LIMIT_FILE_SIZE' ? 'Imagem maior que 3 MB.' : 'Falha no envio da imagem.' });
     if (err.errcode === 2067 || err.errcode === 1555 || /UNIQUE constraint/.test(err.message || '')) return res.status(409).json({ erro: 'Já existe um registro com esse valor.' });
     if (/constraint/i.test(err.message || '')) return res.status(400).json({ erro: 'Dados inválidos.' });

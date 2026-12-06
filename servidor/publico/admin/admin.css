@@ -44,3 +44,4 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .num{font-size:26px;font-weight:700;color:var(--verde-esc)}
 .tam-linha{display:flex;gap:8px;margin-bottom:6px}
 .vazio{color:var(--cinza);text-align:center;padding:30px}
+.ok{background:#dff3e7;color:var(--verde-esc);padding:8px 10px;border-radius:8px;margin:8px 0}

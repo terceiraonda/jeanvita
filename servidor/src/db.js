@@ -28,6 +28,12 @@ const CONFIG_PADRAO = {
   pix_chave: '',
   retirada_ativa: '1',
   entrega_ativa: '1',
+  cidade_uf: '', // ex.: "Campinas - SP"; acrescentado ao endereço do cliente na busca
+  entrega_faixa1_ate_m: '1000',        // até 1 km: grátis
+  entrega_faixa2_ate_m: '5000',        // até 5 km: faixa 2
+  entrega_faixa2_taxa_centavos: '1000',
+  entrega_faixa3_taxa_centavos: '1500', // acima de 5 km até o limite
+  entrega_limite_m: '10000',           // acima disso não entrega
 };
 
 const SCHEMA = `
@@ -47,9 +53,6 @@ CREATE TABLE IF NOT EXISTS tamanhos (
 CREATE TABLE IF NOT EXISTS adicionais (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL, preco_centavos INTEGER NOT NULL CHECK (preco_centavos >= 0),
   disponivel INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS bairros (
-  id INTEGER PRIMARY KEY, nome TEXT NOT NULL, taxa_centavos INTEGER NOT NULL CHECK (taxa_centavos >= 0),
-  ativo INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS cupons (
   id INTEGER PRIMARY KEY, codigo TEXT NOT NULL UNIQUE, tipo TEXT NOT NULL CHECK (tipo IN ('percentual','valor')),
   valor INTEGER NOT NULL CHECK (valor > 0), minimo_centavos INTEGER NOT NULL DEFAULT 0,
@@ -61,7 +64,7 @@ CREATE TABLE IF NOT EXISTS pedidos (
   id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id),
   tipo TEXT NOT NULL CHECK (tipo IN ('retirada','entrega')),
   status TEXT NOT NULL DEFAULT 'recebido',
-  bairro_id INTEGER, bairro_nome TEXT, endereco TEXT,
+  bairro_id INTEGER, bairro_nome TEXT, endereco TEXT, distancia_m INTEGER,
   nome_cliente TEXT NOT NULL, telefone TEXT NOT NULL,
   forma_pagamento TEXT NOT NULL CHECK (forma_pagamento IN ('dinheiro','cartao','pix')),
   momento_pagamento TEXT NOT NULL DEFAULT 'na_entrega', -- futuro: 'no_app'
@@ -80,6 +83,7 @@ CREATE TABLE IF NOT EXISTS itens_pedido (
 CREATE TABLE IF NOT EXISTS push_subs (
   id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
   endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cache_distancia (chave TEXT PRIMARY KEY, distancia_m INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_pedidos_status ON pedidos(status);
 CREATE INDEX IF NOT EXISTS idx_pedidos_cliente ON pedidos(cliente_id);
@@ -113,6 +117,8 @@ function openDb(file) {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  // migração para bancos criados antes da entrega por distância
+  if (!db.prepare('PRAGMA table_info(pedidos)').all().some((c) => c.name === 'distancia_m')) db.exec('ALTER TABLE pedidos ADD COLUMN distancia_m INTEGER');
   const ins = db.prepare('INSERT OR IGNORE INTO config (chave, valor) VALUES (?, ?)');
   for (const [k, v] of Object.entries(CONFIG_PADRAO)) ins.run(k, v);
   ins.run('jwt_secret', crypto.randomBytes(48).toString('hex'));
