@@ -21,7 +21,7 @@ npm start                                                                # http:
 Pedidos em tempo real (com aviso sonoro) e mudança de status, cardápio (categorias, produtos com foto, tamanhos/preços, meio a meio), adicionais/bordas, bairros e taxas, cupons, relatórios de vendas, horários, fidelidade e troca de senha.
 
 ### API do app cliente
-`GET /api/config` · `POST /api/entrega/calcular` · `GET /api/cardapio` · `POST /api/auth/cliente` · `POST /api/pedidos/calcular` · `POST /api/pedidos` · `GET /api/pedidos` · `POST /api/cupons/validar` · `POST /api/push/inscrever`
+`GET /api/config` · `POST /api/entrega/calcular` (CEP) · `GET /api/cardapio` · `POST /api/auth/cliente` · `POST /api/pedidos/calcular` · `POST /api/pedidos` · `GET /api/pedidos` · `POST /api/cupons/validar` · `POST /api/push/inscrever`
 
 Todos os preços são calculados no servidor. Pagamento hoje: **na retirada/entrega** (dinheiro com troco, cartão na maquininha ou PIX). Os pedidos já têm os campos `momento_pagamento` e `pagamento_status` para a futura cobrança pelo app.
 
@@ -34,11 +34,9 @@ PWA instalável (manifest, service worker, ícones) nas cores da bandeira italia
 - Push exige **HTTPS** (exceto `localhost`). No iPhone (iOS 16.4+) o cliente precisa adicionar o app à Tela de Início.
 - As chaves VAPID são geradas no primeiro start e guardadas no banco. Defina `VAPID_EMAIL=mailto:voce@dominio.com` em produção.
 
-## Entrega por distância (Google Maps)
-Taxa pela distância real de carro, da pizzaria até o cliente (padrão: até 1 km grátis · até 5 km R$ 10 · até 10 km R$ 15 · acima disso não entrega; tudo editável no painel › Entrega).
+## Entrega por raio de CEP (gratuita, sem chave)
+O cliente informa o CEP; o **ViaCEP** devolve rua e bairro e o **OpenStreetMap (Nominatim)** localiza o endereço. A distância é em **linha reta** até o CEP da pizzaria (padrão 09210-360), com as faixas: até 1 km grátis · até 5 km R$ 10 · até 10 km R$ 15 · acima de 10 km não entrega. CEP, faixas e limite são editáveis no painel › Entrega, que também tem "Testar um CEP".
 
-1. No Google Cloud, crie uma chave de API e ative a **Routes API**. Restrinja a chave a essa API e defina um limite de gasto.
-2. Inicie o servidor com `GOOGLE_MAPS_API_KEY=sua-chave npm start` (no Windows: `set GOOGLE_MAPS_API_KEY=sua-chave` antes do `npm start`).
-3. No painel › Entrega, informe o endereço da pizzaria e a cidade/UF e use "Testar um endereço".
-
-A chave fica só no servidor. Resultados ficam em cache, e cada cliente tem limite de consultas novas por hora. Sem chave, o app não oferece entrega (retirada continua funcionando). Para testes sem chave: `DISTANCIA_TESTE_KM=3`.
+- Se a rua não é achada no mapa, usa o centro do bairro. Resultados ficam em cache e cada cliente tem limite de consultas novas por hora (respeita o uso gratuito dos serviços).
+- Opcional: `NOMINATIM_EMAIL=seu@email` identifica seu servidor para o OpenStreetMap, como eles pedem para uso contínuo.
+- Linha reta é menor que o caminho real das ruas; ajuste as faixas se achar necessário.

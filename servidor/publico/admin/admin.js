@@ -220,29 +220,28 @@ async function telaEntrega(el) {
   const campo = (valor) => h('input', { inputmode: 'decimal', value: valor, style: 'width:90px' });
   const f1 = campo(km(c.entrega_faixa1_ate_m)), f2 = campo(km(c.entrega_faixa2_ate_m)), lim = campo(km(c.entrega_limite_m));
   const t2 = campo(paraReais(Number(c.entrega_faixa2_taxa_centavos))), t3 = campo(paraReais(Number(c.entrega_faixa3_taxa_centavos)));
-  const cidade = h('input', { value: c.cidade_uf, placeholder: 'Ex.: Campinas - SP' }), loja = h('input', { value: c.endereco_loja, placeholder: 'Rua, número, bairro' });
+  const cep = h('input', { value: c.cep_loja, inputmode: 'numeric', maxlength: 9, placeholder: '00000-000', style: 'width:140px' });
   const salvarFaixas = () => tentar(async () => {
     const vals = [kmParaM(f1.value), kmParaM(f2.value), kmParaM(lim.value), paraCentavos(t2.value), paraCentavos(t3.value)];
     if (vals.some(Number.isNaN)) throw new Error('Confira os números digitados.');
-    await api('PUT', '/config', { cidade_uf: cidade.value, endereco_loja: loja.value, entrega_faixa1_ate_m: vals[0], entrega_faixa2_ate_m: vals[1], entrega_limite_m: vals[2], entrega_faixa2_taxa_centavos: vals[3], entrega_faixa3_taxa_centavos: vals[4] });
+    await api('PUT', '/config', { cep_loja: cep.value, entrega_faixa1_ate_m: vals[0], entrega_faixa2_ate_m: vals[1], entrega_limite_m: vals[2], entrega_faixa2_taxa_centavos: vals[3], entrega_faixa3_taxa_centavos: vals[4] });
     aviso('Entrega salva ✔'); render(el);
   });
-  const teste = h('input', { placeholder: 'Rua, número e bairro de um cliente' }), resultado = h('div', { style: 'margin-top:8px' });
+  const teste = h('input', { placeholder: 'CEP de um cliente, ex.: 09015-000', inputmode: 'numeric', maxlength: 9 }), resultado = h('div', { style: 'margin-top:8px' });
   el.append(h('h2', {}, 'Entrega por distância'),
-    h('div', { class: 'cartao' }, h('h3', {}, 'Onde fica a pizzaria'),
-      h('label', {}, 'Endereço completo da pizzaria (ponto de partida das entregas)'), loja,
-      h('label', {}, 'Cidade e estado (somado ao endereço digitado pelo cliente)'), cidade,
-      h('small', {}, 'A distância é medida pelo caminho das ruas, com o Google Maps, a partir deste endereço.')),
+    h('div', { class: 'cartao' }, h('h3', {}, 'Centro do raio de entrega'),
+      h('label', {}, 'CEP da pizzaria'), cep,
+      h('small', {}, 'O cliente informa o CEP; medimos a distância em linha reta até o CEP da pizzaria. Ruas e bairros são localizados com o OpenStreetMap, de graça.')),
     h('div', { class: 'cartao' }, h('h3', {}, 'Faixas de preço'),
       h('div', { class: 'linha' }, 'De 0 até', f1, 'km: ', h('strong', {}, 'grátis')),
       h('div', { class: 'linha', style: 'margin-top:8px' }, 'Acima disso, até', f2, 'km: R$', t2),
       h('div', { class: 'linha', style: 'margin-top:8px' }, 'Acima disso, até', lim, 'km: R$', t3),
       h('small', {}, 'Acima do último limite a pizzaria não entrega, e o app avisa o cliente.'),
       h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: salvarFaixas }, 'Salvar entrega'))),
-    h('div', { class: 'cartao' }, h('h3', {}, 'Testar um endereço'), teste,
+    h('div', { class: 'cartao' }, h('h3', {}, 'Testar um CEP'), teste,
       h('button', { class: 'btn sec', style: 'margin-top:8px', onclick: () => tentar(async () => {
         resultado.replaceChildren('Calculando…');
-        try { const r = await api('POST', '/entrega/testar', { endereco: teste.value }); resultado.replaceChildren(h('div', { class: 'ok' }, `${r.distancia_texto} → ${r.taxa_centavos ? moeda(r.taxa_centavos) : 'frete grátis'}`)); }
+        try { const r = await api('POST', '/entrega/testar', { cep: teste.value }); resultado.replaceChildren(h('div', { class: 'ok' }, `${r.rua ? r.rua + ' · ' : ''}${r.bairro} (${r.cidade}/${r.uf}): ${r.distancia_texto} → ${r.taxa_centavos ? moeda(r.taxa_centavos) : 'frete grátis'}`)); }
         catch (er) { resultado.replaceChildren(h('div', { class: 'erro' }, er.message)); }
       }) }, 'Calcular'), resultado));
 }

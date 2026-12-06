@@ -8,8 +8,14 @@ const { openDb } = require('../src/db');
 const { criarPush } = require('../src/push');
 const { createApp } = require('../src/app');
 const { lojaAberta } = require('../src/horario');
-const { criarEntrega, taxaPorDistancia } = require('../src/entrega');
-let kmFalso = 3; // distância devolvida pelo "Google" falso
+const { criarEntrega, taxaPorDistancia, servicosReais, haversineMetros } = require('../src/entrega');
+// Serviços falsos: cada CEP fica a N km ao norte da pizzaria (CEP 09210360)
+const kmPorCep = { '09210360': 0, '09015000': 3 };
+const BASE = { lat: -23.64, lon: -46.53 };
+const falsos = {
+  viacep: async (cep) => (cep === '00000000' ? Promise.reject(Object.assign(new Error('CEP não encontrado. Confira os números.'), { status: 400 })) : { logradouro: `Rua ${cep}`, bairro: `Bairro ${cep}`, cidade: 'Santo André', uf: 'SP' }),
+  geocodificar: async (q) => { const cep = /Rua (\d{8})/.exec(q)?.[1]; return cep && cep in kmPorCep ? { lat: BASE.lat + kmPorCep[cep] / 111.19, lon: BASE.lon } : null; },
+};
 
 let server, base, db, adm, cli, tmp;
 const api = async (method, url, body, token) => {
@@ -25,9 +31,7 @@ before(async () => {
   db = openDb(':memory:');
   db.prepare("UPDATE config SET valor = 'aberta' WHERE chave = 'loja_aberta_manual'").run();
   db.prepare('INSERT INTO admins (email, senha_hash) VALUES (?, ?)').run('a@a.com', bcrypt.hashSync('senhaforte1', 4));
-  db.prepare("UPDATE config SET valor = 'Rua da Pizzaria, 1, Campinas' WHERE chave = 'endereco_loja'").run();
-  db.prepare("UPDATE config SET valor = 'Campinas - SP' WHERE chave = 'cidade_uf'").run();
-  const entrega = criarEntrega(db, async () => Math.round(kmFalso * 1000));
+  const entrega = criarEntrega(db, falsos);
   const app = createApp({ db, push: criarPush(db), uploadsDir: tmp, entrega });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -56,7 +60,7 @@ test('cliente: login, pedido meio a meio com cupom e preço calculado no servido
   const l = await api('POST', '/api/auth/cliente', { nome: 'Maria', telefone: '(11) 91234-5678' });
   cli = l.body.token;
   const r = await api('POST', '/api/pedidos', {
-    tipo: 'entrega', endereco: 'Rua A, 10, Centro', forma_pagamento: 'dinheiro', troco_para_centavos: 10000, cupom: 'vita10',
+    tipo: 'entrega', cep: '09015-000', numero: '10', complemento: 'ap 5', forma_pagamento: 'dinheiro', troco_para_centavos: 10000, cupom: 'vita10',
     itens: [{ produto_id: p1.id, tamanho: 'Grande', sabores: [p2.id], quantidade: 1, preco: 1 }],
   }, cli);
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -64,7 +68,8 @@ test('cliente: login, pedido meio a meio com cupom e preço calculado no servido
   assert.equal(r.body.subtotal_centavos, 6000);
   assert.equal(r.body.desconto_cupom_centavos, 600);
   assert.equal(r.body.taxa_entrega_centavos, 1000);
-  assert.equal(r.body.distancia_m, 3000);
+  assert.ok(Math.abs(r.body.distancia_m - 3000) < 5);
+  assert.equal(r.body.endereco, 'Rua 09015000, 10 - ap 5, Bairro 09015000, Santo André-SP, CEP 09015-000');
   assert.equal(r.body.total_centavos, 6400);
   assert.match(r.body.itens[0].produto_nome, /1\/2 Margherita \+ 1\/2 Quatro Queijos/);
   global.pedidoId = r.body.id;
@@ -140,40 +145,54 @@ test('faixas de entrega: grátis até 1 km, R$10 até 5 km, R$15 até 10 km, aci
   assert.throws(() => t(10001), /Ainda não entregamos/);
 });
 
-test('API de entrega: calcula, usa cache, recusa além de 10 km e valida faixas no painel', async () => {
-  const calc = async (endereco) => api('POST', '/api/entrega/calcular', { endereco }, cli);
-  kmFalso = 0.8; let r = await calc('Av. Brasil, 500, Taquaral');
-  assert.equal(r.status, 200); assert.equal(r.body.taxa_centavos, 0); assert.equal(r.body.distancia_texto, '0,8 km');
-  kmFalso = 7; r = await calc('Rua Longe, 99, Distrito');
+test('API de entrega por CEP: calcula, usa cache, recusa além de 10 km e valida o painel', async () => {
+  const calc = (cep) => api('POST', '/api/entrega/calcular', { cep }, cli);
+  kmPorCep['01001000'] = 0.8; let r = await calc('01001-000');
+  assert.equal(r.status, 200); assert.equal(r.body.taxa_centavos, 0); assert.equal(r.body.distancia_texto, '0,8 km'); assert.equal(r.body.bairro, 'Bairro 01001000');
+  kmPorCep['09890000'] = 7; r = await calc('09890000');
   assert.equal(r.body.taxa_centavos, 1500);
-  kmFalso = 12; r = await calc('Rua Muito Longe, 1, Outra Cidade');
+  kmPorCep['13000000'] = 12; r = await calc('13000000');
   assert.equal(r.status, 400); assert.match(r.body.erro, /Ainda não entregamos/);
-  kmFalso = 1; r = await calc('av. brasil,   500, TAQUARAL'); // mesmo endereço (cache): continua 0,8 km
+  kmPorCep['01001000'] = 9; r = await calc('01001000'); // já em cache: continua 0,8 km
   assert.equal(r.body.distancia_texto, '0,8 km');
-  assert.equal((await calc('curto')).status, 400);
+  assert.equal((await calc('123')).status, 400);
+  assert.equal((await calc('99999999')).status, 400); // sem localização no mapa
   assert.equal((await api('PUT', '/api/admin/config', { entrega_faixa1_ate_m: 6000 }, adm)).status, 400);
+  assert.equal((await api('PUT', '/api/admin/config', { cep_loja: '123' }, adm)).status, 400);
   assert.equal((await api('PUT', '/api/admin/config', { entrega_limite_m: 15000 }, adm)).status, 200);
-  assert.equal((await api('POST', '/api/admin/entrega/testar', { endereco: 'Rua X, 10, Centro' }, adm)).status, 200);
+  const t = await api('POST', '/api/admin/entrega/testar', { cep: '09890-000' }, adm);
+  assert.equal(t.status, 200); assert.equal(t.body.taxa_centavos, 1500);
+  // pedido de entrega sem número é recusado
+  assert.equal((await api('POST', '/api/pedidos', { tipo: 'entrega', cep: '09890000', forma_pagamento: 'pix', itens: [{ produto_id: p1.id, tamanho: 'Grande', quantidade: 1 }] }, cli)).status, 400);
 });
 
-test('Google Routes: lê a resposta e trata erros sem chave', async () => {
-  const antes = global.fetch;
-  process.env.GOOGLE_MAPS_API_KEY = 'chave-falsa';
-  const { criarEntrega: criar } = require('../src/entrega');
+test('bairro como plano B: se a rua não é achada no mapa, usa o centro do bairro', async () => {
   const db2 = openDb(':memory:');
-  db2.prepare("UPDATE config SET valor = 'Rua A, 1' WHERE chave = 'endereco_loja'").run();
-  db2.prepare("UPDATE config SET valor = 'Campinas - SP' WHERE chave = 'cidade_uf'").run();
+  const consultas = [];
+  const e = criarEntrega(db2, {
+    viacep: async () => ({ logradouro: 'Rua Nova', bairro: 'Vila Linda', cidade: 'Santo André', uf: 'SP' }),
+    geocodificar: async (q) => { consultas.push(q); return consultas.length <= 2 ? (q.startsWith('Rua Nova') && consultas.length === 1 ? { lat: -23.64, lon: -46.53 } : null) : { lat: -23.66, lon: -46.53 }; },
+  });
+  const r = await e.calcular('09000000', 1); // loja (rua achada) e destino (rua não achada -> bairro)
+  assert.match(consultas[2], /^Vila Linda, Santo André, SP/);
+  assert.ok(r.distancia_m > 2000 && r.distancia_m < 2400);
+});
+
+test('serviços reais: ViaCEP e Nominatim (resposta simulada)', async () => {
+  const antes = global.fetch;
   try {
-    let corpo;
-    global.fetch = async (url, o) => { corpo = JSON.parse(o.body); assert.equal(o.headers['X-Goog-Api-Key'], 'chave-falsa'); return { ok: true, json: async () => [{ originIndex: 0, destinationIndex: 0, condition: 'ROUTE_EXISTS', distanceMeters: 2345 }] }; };
-    const e = criar(db2);
-    assert.equal((await e.calcular('Rua B, 20, Bairro', 1)).distancia_m, 2345);
-    assert.match(corpo.destinations[0].waypoint.address, /Rua B, 20, Bairro, Campinas - SP, Brasil/);
-    global.fetch = async () => ({ ok: true, json: async () => [{ condition: 'ROUTE_NOT_FOUND' }] });
-    await assert.rejects(criar(db2).calcular('Rua Inexistente, 9999, Bairro', 1), /Não encontramos esse endereço/);
-    global.fetch = async () => ({ ok: false, status: 403, text: async () => 'x' });
-    await assert.rejects(criar(db2).calcular('Rua C, 30, Bairro', 1), /Não foi possível calcular/);
-    delete process.env.GOOGLE_MAPS_API_KEY;
-    await assert.rejects(criar(db2).calcular('Rua D, 40, Bairro', 1), /não configurado/);
-  } finally { global.fetch = antes; delete process.env.GOOGLE_MAPS_API_KEY; }
+    let visto;
+    global.fetch = async (url, o) => { visto = { url: String(url), o }; return { ok: true, status: 200, json: async () => ({ logradouro: 'Rua X', bairro: 'Y', localidade: 'Z', uf: 'SP' }) }; };
+    assert.deepEqual(await servicosReais.viacep('09210360'), { logradouro: 'Rua X', bairro: 'Y', cidade: 'Z', uf: 'SP' });
+    assert.match(visto.url, /viacep\.com\.br\/ws\/09210360\/json/);
+    global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ erro: 'true' }) });
+    await assert.rejects(servicosReais.viacep('99999999'), /CEP não encontrado/);
+    global.fetch = async (url, o) => { visto = { url: String(url), o }; return { ok: true, json: async () => [{ lat: '-23.6', lon: '-46.5' }] }; };
+    assert.deepEqual(await servicosReais.geocodificar('Rua X, Santo André'), { lat: -23.6, lon: -46.5 });
+    assert.match(visto.url, /nominatim\.openstreetmap\.org\/search\?.*countrycodes=br/);
+    assert.match(visto.o.headers['User-Agent'], /PizzariaApp/);
+    global.fetch = async () => ({ ok: true, json: async () => [] });
+    assert.equal(await servicosReais.geocodificar('nada'), null);
+  } finally { global.fetch = antes; }
+  assert.ok(Math.abs(haversineMetros({ lat: 0, lon: 0 }, { lat: 1, lon: 0 }) - 111195) < 100);
 });

@@ -9,7 +9,7 @@ const fs = require('fs');
 const { getConfig } = require('./db');
 const { lojaAberta } = require('./horario');
 const { calcularPedido, validarCupom, ErroPedido } = require('./pricing');
-const { ErroEntrega, kmTexto } = require('./entrega');
+const { ErroEntrega, kmTexto, cepFormatado } = require('./entrega');
 
 const STATUS = ['recebido', 'em_preparo', 'saiu_para_entrega', 'pronto_retirada', 'entregue', 'cancelado'];
 const MENSAGENS = {
@@ -140,11 +140,21 @@ function createApp({ db, push, uploadsDir, entrega }) {
     res.json({ codigo: cupom.codigo, desconto_centavos: desconto });
   }));
 
-  const entregaDoPedido = async (req) => (req.body.tipo === 'entrega' ? { ...(await entrega.calcular(req.body.endereco, req.cliente.id)), endereco: String(req.body.endereco).trim().slice(0, 200) } : null);
+  // Monta o endereço do pedido a partir do CEP (validado no servidor) + número e complemento
+  const entregaDoPedido = async (req) => {
+    if (req.body.tipo !== 'entrega') return null;
+    const r = await entrega.calcular(req.body.cep, req.cliente.id);
+    const numero = String(req.body.numero || '').trim().slice(0, 10);
+    if (!numero) throw new ErroPedido('Informe o número do endereço.');
+    const rua = String(req.body.rua || '').trim().slice(0, 100) || r.rua;
+    if (rua.length < 3) throw new ErroPedido('Informe o nome da rua.');
+    const compl = String(req.body.complemento || '').trim().slice(0, 60);
+    return { ...r, endereco: `${rua}, ${numero}${compl ? ' - ' + compl : ''}, ${r.bairro}, ${r.cidade}-${r.uf}, CEP ${cepFormatado(r.cep)}` };
+  };
 
   app.post('/api/entrega/calcular', clienteAuth, h(async (req, res) => {
-    const r = await entrega.calcular(req.body.endereco, req.cliente.id);
-    res.json({ distancia_m: r.distancia_m, distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
+    const r = await entrega.calcular(req.body.cep, req.cliente.id);
+    res.json({ cep: r.cep, rua: r.rua, bairro: r.bairro, cidade: r.cidade, uf: r.uf, distancia_m: r.distancia_m, distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
   }));
 
   app.post('/api/pedidos/calcular', clienteAuth, h(async (req, res) => {
@@ -324,7 +334,7 @@ function createApp({ db, push, uploadsDir, entrega }) {
   admin.put('/config', h((req, res) => {
     const b = req.body;
     const set = db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)');
-    const textos = ['nome_loja', 'telefone_loja', 'endereco_loja', 'cidade_uf', 'pix_chave'];
+    const textos = ['nome_loja', 'telefone_loja', 'endereco_loja', 'pix_chave'];
     const inteiros = ['pedido_minimo_centavos', 'pontos_por_real', 'centavos_por_ponto', 'entrega_faixa1_ate_m', 'entrega_faixa2_ate_m', 'entrega_faixa2_taxa_centavos', 'entrega_faixa3_taxa_centavos', 'entrega_limite_m'];
     db.transaction(() => {
       for (const k of textos) if (b[k] !== undefined) set.run(k, String(b[k]).trim().slice(0, 200));
@@ -332,6 +342,11 @@ function createApp({ db, push, uploadsDir, entrega }) {
         const n = Number(b[k]);
         if (!Number.isInteger(n) || n < 0 || (k === 'centavos_por_ponto' && n < 1)) throw new ErroPedido(`Valor inválido: ${k}`);
         set.run(k, String(n));
+      }
+      if (b.cep_loja !== undefined) {
+        const cep = String(b.cep_loja).replace(/\D/g, '');
+        if (cep.length !== 8) throw new ErroPedido('CEP da pizzaria inválido (8 números).');
+        set.run('cep_loja', cep);
       }
       const novo = { ...getConfig(db), ...Object.fromEntries(inteiros.filter((k) => b[k] !== undefined).map((k) => [k, String(b[k])])) };
       if (!(Number(novo.entrega_faixa1_ate_m) < Number(novo.entrega_faixa2_ate_m) && Number(novo.entrega_faixa2_ate_m) < Number(novo.entrega_limite_m))) throw new ErroPedido('As distâncias devem crescer: grátis até < faixa 2 até < limite.');
@@ -351,8 +366,8 @@ function createApp({ db, push, uploadsDir, entrega }) {
   }));
 
   admin.post('/entrega/testar', h(async (req, res) => {
-    const r = await entrega.calcular(req.body.endereco, 0);
-    res.json({ distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
+    const r = await entrega.calcular(req.body.cep, 0);
+    res.json({ rua: r.rua, bairro: r.bairro, cidade: r.cidade, uf: r.uf, distancia_texto: kmTexto(r.distancia_m), taxa_centavos: r.taxa_centavos });
   }));
 
   // Pedidos

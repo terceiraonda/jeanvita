@@ -28,7 +28,7 @@ const CONFIG_PADRAO = {
   pix_chave: '',
   retirada_ativa: '1',
   entrega_ativa: '1',
-  cidade_uf: '', // ex.: "Campinas - SP"; acrescentado ao endereço do cliente na busca
+  cep_loja: '09210360', // CEP da pizzaria: centro do raio de entrega
   entrega_faixa1_ate_m: '1000',        // até 1 km: grátis
   entrega_faixa2_ate_m: '5000',        // até 5 km: faixa 2
   entrega_faixa2_taxa_centavos: '1000',
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS itens_pedido (
 CREATE TABLE IF NOT EXISTS push_subs (
   id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
   endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS cache_distancia (chave TEXT PRIMARY KEY, distancia_m INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cache_cep (cep TEXT PRIMARY KEY, logradouro TEXT, bairro TEXT, cidade TEXT, uf TEXT, lat REAL NOT NULL, lon REAL NOT NULL, precisao TEXT);
 CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_pedidos_status ON pedidos(status);
 CREATE INDEX IF NOT EXISTS idx_pedidos_cliente ON pedidos(cliente_id);

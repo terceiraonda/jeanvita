@@ -191,20 +191,29 @@ function textoFaixas() {
 
 function telaCheckout(el) {
   if (!carrinho.length) { el.append(h('div', { class: 'vazio' }, 'Seu carrinho está vazio.')); return; }
-  const prefs = ler('prefs', { tipo: cfg.entrega_ativa ? 'entrega' : 'retirada', endereco: '', forma: 'dinheiro' });
-  const e = { cupom: '', usarPontos: false, troco: '', obs: '', ...prefs };
-  const resumo = h('div'), erro = h('div');
-  const salvarPrefs = () => salvar('prefs', { tipo: e.tipo, endereco: e.endereco, forma: e.forma });
+  const prefs = ler('prefs', { tipo: cfg.entrega_ativa ? 'entrega' : 'retirada', cep: '', rua: '', numero: '', complemento: '', forma: 'dinheiro' });
+  const e = { cupom: '', usarPontos: false, troco: '', obs: '', info: null, ...prefs };
+  const resumo = h('div'), erro = h('div'), infoCep = h('div');
+  async function consultarCep() {
+    if (!token) { await pedirLogin(); return; } // após o login a tela é redesenhada e consulta o CEP sozinha
+    infoCep.replaceChildren(h('p', { class: 'pequeno-texto' }, 'Consultando CEP…'));
+    try {
+      const r = await api('POST', '/entrega/calcular', { cep: e.cep });
+      e.info = r; if (!e.rua || e.cepRua !== e.cep) { e.rua = r.rua; e.cepRua = e.cep; }
+      salvarPrefs(); redesenhar();
+    } catch (er) { e.info = null; infoCep.replaceChildren(h('div', { class: 'erro' }, er.message)); resumo.replaceChildren(); }
+  }
+  const salvarPrefs = () => salvar('prefs', { tipo: e.tipo, cep: e.cep, rua: e.rua, numero: e.numero, complemento: e.complemento, forma: e.forma });
   const corpoPedido = () => ({
-    tipo: e.tipo, forma_pagamento: e.forma, endereco: e.tipo === 'entrega' ? e.endereco : undefined,
+    tipo: e.tipo, forma_pagamento: e.forma, cep: e.tipo === 'entrega' ? e.cep : undefined, rua: e.tipo === 'entrega' ? e.rua : undefined, numero: e.tipo === 'entrega' ? e.numero : undefined, complemento: e.tipo === 'entrega' ? e.complemento : undefined,
     cupom: e.cupom.trim() || undefined, pontos_usar: e.usarPontos ? pontosUsaveis() : undefined, observacao: e.obs || undefined,
     troco_para_centavos: e.forma === 'dinheiro' && e.troco.trim() ? paraCentavos(e.troco) : undefined,
     itens: carrinho.map(({ produto_id, tamanho, sabores, adicionais, quantidade, observacao }) => ({ produto_id, tamanho, sabores, adicionais, quantidade, observacao })),
   });
   const pontosUsaveis = () => Math.min(cliente?.pontos || 0, Math.floor(subtotalLocal() / cfg.centavos_por_ponto));
   async function recalcular() {
-    const faltaEndereco = e.tipo === 'entrega' && e.endereco.trim().length < 8;
-    if (!token || faltaEndereco) { resumo.replaceChildren(h('div', { class: 'total' }, h('span', {}, 'Subtotal'), moeda(subtotalLocal())), h('p', { class: 'pequeno-texto' }, faltaEndereco ? 'Informe o endereço para calcular a taxa de entrega.' : 'Entre para ver taxa de entrega e descontos.')); return; }
+    const faltaEndereco = e.tipo === 'entrega' && (e.cep.replace(/\D/g, '').length !== 8 || !e.numero.trim() || !e.info);
+    if (!token || faltaEndereco) { resumo.replaceChildren(h('div', { class: 'total' }, h('span', {}, 'Subtotal'), moeda(subtotalLocal())), h('p', { class: 'pequeno-texto' }, faltaEndereco ? 'Informe CEP e número para calcular a taxa de entrega.' : 'Entre para ver taxa de entrega e descontos.')); return; }
     try {
       const r = await api('POST', '/pedidos/calcular', corpoPedido());
       erro.replaceChildren();
@@ -225,7 +234,13 @@ function telaCheckout(el) {
     conteudo.replaceChildren(
       h('h2', {}, 'Como você quer receber?'),
       cfg.retirada_ativa ? radio('tipo', 'retirada', '🏪 Retirar na pizzaria') : null, cfg.entrega_ativa ? radio('tipo', 'entrega', '🛵 Entrega') : null,
-      e.tipo === 'entrega' ? [h('label', {}, 'Endereço (rua, número e bairro)'), h('input', { value: e.endereco, autocomplete: 'street-address', placeholder: 'Ex.: Rua das Flores, 123, Centro', onchange: (ev) => { e.endereco = ev.target.value; salvarPrefs(); recalcular(); }, oninput: (ev) => { e.endereco = ev.target.value; salvarPrefs(); } }), h('p', { class: 'pequeno-texto' }, textoFaixas())]
+      e.tipo === 'entrega' ? [
+        h('label', {}, 'CEP'), h('input', { inputmode: 'numeric', autocomplete: 'postal-code', maxlength: 9, placeholder: '00000-000', value: e.cep, oninput: (ev) => { const d = ev.target.value.replace(/\D/g, '').slice(0, 8); ev.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; e.cep = ev.target.value; e.info = null; salvarPrefs(); if (d.length === 8) consultarCep(); else infoCep.replaceChildren(); } }),
+        infoCep,
+        h('label', {}, 'Rua'), h('input', { value: e.rua, autocomplete: 'address-line1', oninput: (ev) => { e.rua = ev.target.value; salvarPrefs(); } }),
+        h('div', { class: 'linha' }, h('div', { class: 'espaco' }, h('label', {}, 'Número'), h('input', { value: e.numero, inputmode: 'numeric', maxlength: 10, oninput: (ev) => { e.numero = ev.target.value; salvarPrefs(); }, onchange: () => recalcular() })),
+          h('div', { class: 'espaco' }, h('label', {}, 'Complemento'), h('input', { value: e.complemento, maxlength: 60, placeholder: 'Opcional', oninput: (ev) => { e.complemento = ev.target.value; salvarPrefs(); } }))),
+        h('p', { class: 'pequeno-texto' }, textoFaixas())]
         : cfg.endereco ? h('p', { class: 'pequeno-texto' }, 'Retirada em: ' + cfg.endereco) : null,
       h('h2', {}, 'Pagamento ' + (e.tipo === 'entrega' ? 'na entrega' : 'na retirada')),
       radio('forma', 'dinheiro', '💵 Dinheiro'), radio('forma', 'cartao', '💳 Cartão (maquininha)'), radio('forma', 'pix', '⚡ PIX'),
@@ -236,6 +251,7 @@ function telaCheckout(el) {
       h('div', { class: 'linha' }, h('input', { placeholder: 'Cupom', value: e.cupom, style: 'text-transform:uppercase', oninput: (ev) => { e.cupom = ev.target.value; } }), h('button', { class: 'btn sec pequeno', type: 'button', onclick: recalcular }, 'Aplicar')),
       cliente?.pontos > 0 ? h('label', { class: 'opcao', style: 'margin-top:10px' }, h('input', { type: 'checkbox', checked: e.usarPontos, onchange: (ev) => { e.usarPontos = ev.target.checked; recalcular(); } }), `Usar meus ${cliente.pontos} pontos (até ${moeda(pontosUsaveis() * cfg.centavos_por_ponto)})`) : null,
       h('label', {}, 'Observação para o pedido'), h('input', { maxlength: 300, value: e.obs, oninput: (ev) => { e.obs = ev.target.value; } }));
+    if (e.info) infoCep.replaceChildren(h('div', { class: 'ok' }, `📍 ${e.info.bairro} — ${e.info.cidade}/${e.info.uf} · cerca de ${e.info.distancia_texto} · ${e.info.taxa_centavos ? 'entrega ' + moeda(e.info.taxa_centavos) : 'entrega grátis'}`));
     recalcular();
   }
   const enviar = h('button', { class: 'btn', onclick: async () => {
@@ -251,6 +267,7 @@ function telaCheckout(el) {
   } }, 'Enviar pedido');
   el.append(h('h2', {}, 'Seu pedido'), itens, conteudo, h('div', { class: 'cartao' }, resumo), erro, enviar);
   redesenhar();
+  if (token && e.tipo === 'entrega' && e.cep.replace(/\D/g, '').length === 8) consultarCep();
 }
 
 function ofertarPush() {
