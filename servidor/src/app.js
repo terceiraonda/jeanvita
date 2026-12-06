@@ -34,6 +34,7 @@ function createApp({ db, push, uploadsDir }) {
   });
   app.use('/uploads', express.static(uploadsDir, { setHeaders: (r) => r.set('Content-Disposition', 'inline') }));
   app.use('/admin', express.static(path.join(__dirname, '..', 'publico', 'admin')));
+  app.use(express.static(path.join(__dirname, '..', 'publico', 'app'), { setHeaders: (r, f) => { if (f.endsWith('sw.js')) r.set('Cache-Control', 'no-cache'); } }));
 
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   const bool = (v) => (v ? 1 : 0);

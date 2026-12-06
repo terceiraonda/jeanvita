@@ -1,6 +1,6 @@
 # Pizzaria Vita La Mia Vita
 
-Sistema de pedidos da pizzaria: **servidor + painel administrativo** (Fase 1) e **app do cliente em PWA com notificações push** (Fase 2).
+Sistema de pedidos da pizzaria: **servidor + painel administrativo** (Fase 1) e **app do cliente em PWA com notificações push** (Fase 2). O mesmo servidor entrega os dois: app do cliente em `/` e painel em `/admin/`.
 
 ## Servidor (`servidor/`)
 
@@ -27,3 +27,9 @@ Todos os preços são calculados no servidor. Pagamento hoje: **na retirada/entr
 
 ### Fidelidade
 1 ponto por R$ 1,00 (configurável), creditado quando o pedido é marcado como entregue; 100 pontos = R$ 10,00 de desconto. Cancelar devolve pontos e cupom.
+
+## App do cliente (`servidor/publico/app/`)
+PWA instalável (manifest, service worker, ícones) nas cores da bandeira italiana: cardápio por categoria, tamanhos, meio a meio, adicionais, carrinho, retirada/entrega, pagamento na hora (dinheiro com troco, cartão, PIX), cupom, pontos, acompanhamento do pedido e **notificações push** a cada mudança de status.
+
+- Push exige **HTTPS** (exceto `localhost`). No iPhone (iOS 16.4+) o cliente precisa adicionar o app à Tela de Início.
+- As chaves VAPID são geradas no primeiro start e guardadas no banco. Defina `VAPID_EMAIL=mailto:voce@dominio.com` em produção.
