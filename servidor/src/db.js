@@ -1,0 +1,105 @@
+const Database = require('better-sqlite3');
+const crypto = require('crypto');
+const path = require('path');
+const fs = require('fs');
+
+const HORARIOS_PADRAO = [
+  null,
+  { abre: '18:00', fecha: '23:30' },
+  { abre: '18:00', fecha: '23:30' },
+  { abre: '18:00', fecha: '23:30' },
+  { abre: '18:00', fecha: '23:30' },
+  { abre: '18:00', fecha: '23:59' },
+  { abre: '18:00', fecha: '23:59' },
+];
+// índice 0 = domingo
+HORARIOS_PADRAO[0] = { abre: '18:00', fecha: '23:00' };
+
+const CONFIG_PADRAO = {
+  nome_loja: 'Pizzaria Vita La Mia Vita',
+  telefone_loja: '',
+  endereco_loja: '',
+  horarios: JSON.stringify(HORARIOS_PADRAO),
+  loja_aberta_manual: 'auto', // auto | aberta | fechada
+  pedido_minimo_centavos: '0',
+  pontos_por_real: '1',
+  centavos_por_ponto: '10', // 100 pontos = R$ 10,00
+  pix_chave: '',
+  retirada_ativa: '1',
+  entrega_ativa: '1',
+};
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS admins (
+  id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, senha_hash TEXT NOT NULL,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS categorias (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL, ordem INTEGER NOT NULL DEFAULT 0,
+  meio_a_meio INTEGER NOT NULL DEFAULT 0, ativa INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS produtos (
+  id INTEGER PRIMARY KEY, categoria_id INTEGER NOT NULL REFERENCES categorias(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL, descricao TEXT NOT NULL DEFAULT '', imagem TEXT,
+  disponivel INTEGER NOT NULL DEFAULT 1, ordem INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tamanhos (
+  id INTEGER PRIMARY KEY, produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL, preco_centavos INTEGER NOT NULL CHECK (preco_centavos >= 0));
+CREATE TABLE IF NOT EXISTS adicionais (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL, preco_centavos INTEGER NOT NULL CHECK (preco_centavos >= 0),
+  disponivel INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS bairros (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL, taxa_centavos INTEGER NOT NULL CHECK (taxa_centavos >= 0),
+  ativo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS cupons (
+  id INTEGER PRIMARY KEY, codigo TEXT NOT NULL UNIQUE, tipo TEXT NOT NULL CHECK (tipo IN ('percentual','valor')),
+  valor INTEGER NOT NULL CHECK (valor > 0), minimo_centavos INTEGER NOT NULL DEFAULT 0,
+  usos_max INTEGER, usos INTEGER NOT NULL DEFAULT 0, validade TEXT, ativo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS clientes (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL, telefone TEXT NOT NULL UNIQUE,
+  pontos INTEGER NOT NULL DEFAULT 0, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS pedidos (
+  id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id),
+  tipo TEXT NOT NULL CHECK (tipo IN ('retirada','entrega')),
+  status TEXT NOT NULL DEFAULT 'recebido',
+  bairro_id INTEGER, bairro_nome TEXT, endereco TEXT,
+  nome_cliente TEXT NOT NULL, telefone TEXT NOT NULL,
+  forma_pagamento TEXT NOT NULL CHECK (forma_pagamento IN ('dinheiro','cartao','pix')),
+  momento_pagamento TEXT NOT NULL DEFAULT 'na_entrega', -- futuro: 'no_app'
+  pagamento_status TEXT NOT NULL DEFAULT 'pendente',    -- futuro: 'pago'
+  troco_para_centavos INTEGER,
+  subtotal_centavos INTEGER NOT NULL, taxa_entrega_centavos INTEGER NOT NULL DEFAULT 0,
+  desconto_cupom_centavos INTEGER NOT NULL DEFAULT 0, desconto_pontos_centavos INTEGER NOT NULL DEFAULT 0,
+  total_centavos INTEGER NOT NULL, cupom_codigo TEXT,
+  pontos_usados INTEGER NOT NULL DEFAULT 0, pontos_ganhos INTEGER NOT NULL DEFAULT 0,
+  observacao TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  atualizado_em TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS itens_pedido (
+  id INTEGER PRIMARY KEY, pedido_id INTEGER NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  produto_nome TEXT NOT NULL, tamanho TEXT NOT NULL, quantidade INTEGER NOT NULL,
+  preco_unit_centavos INTEGER NOT NULL, adicionais_json TEXT NOT NULL DEFAULT '[]', observacao TEXT);
+CREATE TABLE IF NOT EXISTS push_subs (
+  id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_pedidos_status ON pedidos(status);
+CREATE INDEX IF NOT EXISTS idx_pedidos_cliente ON pedidos(cliente_id);
+`;
+
+function openDb(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.exec(SCHEMA);
+  const ins = db.prepare('INSERT OR IGNORE INTO config (chave, valor) VALUES (?, ?)');
+  for (const [k, v] of Object.entries(CONFIG_PADRAO)) ins.run(k, v);
+  ins.run('jwt_secret', crypto.randomBytes(48).toString('hex'));
+  return db;
+}
+
+function getConfig(db) {
+  const out = {};
+  for (const r of db.prepare('SELECT chave, valor FROM config').all()) out[r.chave] = r.valor;
+  return out;
+}
+
+module.exports = { openDb, getConfig, CONFIG_PADRAO };

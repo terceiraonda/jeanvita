@@ -1,2 +1,29 @@
-# jeanvita
-Usar para o Claude Code
+# Pizzaria Vita La Mia Vita
+
+Sistema de pedidos da pizzaria: **servidor + painel administrativo** (Fase 1) e **app do cliente em PWA com notificações push** (Fase 2).
+
+## Servidor (`servidor/`)
+
+Node.js 20+ · Express · SQLite (better-sqlite3) · Web Push (VAPID).
+
+```bash
+cd servidor
+npm install
+ADMIN_EMAIL=voce@email.com ADMIN_SENHA='uma-senha-forte' npm run seed   # cria o admin + cardápio de exemplo
+npm start                                                                # http://localhost:3000
+```
+
+- Painel admin: `http://localhost:3000/admin/`
+- Dados em `servidor/data/` (banco e fotos) — fora do git. Variáveis: `PORT`, `DATA_DIR`, `UPLOADS_DIR`, `VAPID_EMAIL`.
+- Testes: `npm test`
+
+### Painel admin
+Pedidos em tempo real (com aviso sonoro) e mudança de status, cardápio (categorias, produtos com foto, tamanhos/preços, meio a meio), adicionais/bordas, bairros e taxas, cupons, relatórios de vendas, horários, fidelidade e troca de senha.
+
+### API do app cliente
+`GET /api/config` · `GET /api/cardapio` · `POST /api/auth/cliente` · `POST /api/pedidos/calcular` · `POST /api/pedidos` · `GET /api/pedidos` · `POST /api/cupons/validar` · `POST /api/push/inscrever`
+
+Todos os preços são calculados no servidor. Pagamento hoje: **na retirada/entrega** (dinheiro com troco, cartão na maquininha ou PIX). Os pedidos já têm os campos `momento_pagamento` e `pagamento_status` para a futura cobrança pelo app.
+
+### Fidelidade
+1 ponto por R$ 1,00 (configurável), creditado quando o pedido é marcado como entregue; 100 pontos = R$ 10,00 de desconto. Cancelar devolve pontos e cupom.
